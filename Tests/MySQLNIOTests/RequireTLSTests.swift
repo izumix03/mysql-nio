@@ -49,10 +49,11 @@ import Testing
     @Test func connectFailsWithoutSendingTheHandshakeResponse() async throws {
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let received = NIOLockedValueBox(ByteBuffer())
+        let clientClosed = group.next().makePromise(of: Void.self)
         let server = try await ServerBootstrap(group: group)
             .childChannelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
-                    try channel.pipeline.syncOperations.addHandler(GreetingServer(received: received))
+                    try channel.pipeline.syncOperations.addHandler(GreetingServer(received: received, closed: clientClosed))
                 }
             }
             .bind(host: "127.0.0.1", port: 0)
@@ -74,14 +75,18 @@ import Testing
             return false
         }
 
-        // Wait until the server has seen the client close the connection.
+        // Wait until the server has seen the client close the connection, so that everything it sent was read.
+        try await clientClosed.futureResult.get()
         try await server.close()
         try await group.shutdownGracefully()
-        let bytes = received.withLockedValue { String(decoding: $0.readableBytesView, as: UTF8.self) }
-        #expect(!bytes.contains(Self.username))
+        // Closing the channel sends COM_QUIT; nothing else may reach the server.
+        let bytes = received.withLockedValue { Array($0.readableBytesView) }
+        #expect(bytes.isEmpty || bytes == Self.comQuit)
     }
 
     private static let username = "require-tls-user"
+    /// COM_QUIT with its packet header (length 1, sequence ID 0).
+    private static let comQuit: [UInt8] = [0x01, 0x00, 0x00, 0x00, 0x01]
 
     private static func makeChannel(
         tlsConfiguration: TLSConfiguration?,
@@ -168,9 +173,15 @@ private final class GreetingServer: ChannelInboundHandler, Sendable {
     typealias InboundIn = ByteBuffer
 
     let received: NIOLockedValueBox<ByteBuffer>
+    let closed: EventLoopPromise<Void>
 
-    init(received: NIOLockedValueBox<ByteBuffer>) {
+    init(received: NIOLockedValueBox<ByteBuffer>, closed: EventLoopPromise<Void>) {
         self.received = received
+        self.closed = closed
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        self.closed.succeed()
     }
 
     func channelActive(context: ChannelHandlerContext) {
