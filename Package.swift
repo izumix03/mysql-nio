@@ -36,6 +36,9 @@ let package = Package(
             name: "MySQLNIOTests",
             dependencies: [
                 .target(name: "MySQLNIO"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+                .product(name: "NIOEmbedded", package: "swift-nio"),
+                .product(name: "NIOPosix", package: "swift-nio"),
             ],
             swiftSettings: swiftSettings
         ),

@@ -26,6 +26,9 @@ final class MySQLConnectionHandler: ChannelDuplexHandler {
         let password: String?
         let tlsConfiguration: TLSConfiguration?
         let serverHostname: String?
+        /// When `true`, the handshake fails with ``MySQLError/secureConnectionRequired`` instead of
+        /// continuing in plaintext if the server does not offer TLS or no TLS configuration was given.
+        let requireTLS: Bool
         let done: EventLoopPromise<Void>
     }
     
@@ -135,6 +138,9 @@ final class MySQLConnectionHandler: ChannelDuplexHandler {
             }.whenFailure { error in
                 state.done.fail(error)
             }
+        } else if state.requireTLS {
+            // Fail before writing anything, so that neither the user name nor any auth data is sent in plaintext.
+            throw MySQLError.secureConnectionRequired
         } else {
             try self.writeHandshakeResponse(context: context, handshakeRequest: handshakeRequest, state: state, isTLS: false)
         }
