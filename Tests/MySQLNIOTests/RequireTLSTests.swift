@@ -50,6 +50,11 @@ import Testing
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         let received = NIOLockedValueBox(ByteBuffer())
         let clientClosed = group.next().makePromise(of: Void.self)
+        // Fail instead of waiting forever if the client never closes the connection.
+        // A promise that is already completed ignores the later failure.
+        clientClosed.futureResult.eventLoop.scheduleTask(in: .seconds(5)) {
+            clientClosed.fail(ChannelError.connectTimeout(.seconds(5)))
+        }
         let server = try await ServerBootstrap(group: group)
             .childChannelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
